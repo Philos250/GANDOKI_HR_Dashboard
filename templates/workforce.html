@@ -1,0 +1,249 @@
+{% extends "base.html" %}
+{% block title %}Workforce Analytics — RwandAir HR{% endblock %}
+{% block page_title %}Workforce Analytics{% endblock %}
+
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="section-heading">Workforce Analytics</div>
+<p class="section-sub">Deep-dive into headcount trends, engagement, absenteeism, and overtime</p>
+
+<div class="filter-bar">
+  <span class="filter-label">Department</span>
+  <select id="deptFilter">
+    <option value="All">All Departments</option>
+    {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+  </select>
+  <span class="filter-label">Month</span>
+  <select id="monthFilter">
+    <option value="All">All Months</option>
+    {% for m in months %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+  </select>
+</div>
+
+<div class="kpi-grid" id="kpiGrid">
+  {% for _ in range(4) %}
+  <div class="kpi-card"><div class="skeleton" style="height:80px"></div></div>
+  {% endfor %}
+</div>
+
+<div class="charts-grid">
+  <div class="chart-card col-12">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Headcount Movement</div>
+        <div class="chart-subtitle">Monthly new hires vs departures over 12 months</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="headcountChart" height="75"></canvas></div>
+  </div>
+</div>
+
+<div class="charts-grid">
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Engagement Score</div>
+        <div class="chart-subtitle">Monthly pulse — target: 3.8/5</div>
+      </div>
+      <span class="chart-badge">Industry: 3.8</span>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="engagementChart" height="140"></canvas></div>
+  </div>
+
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Absenteeism & Overtime</div>
+        <div class="chart-subtitle">Monthly averages — absenteeism target: 3.5%, overtime target: 10 hrs</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="absOtChart" height="140"></canvas></div>
+  </div>
+</div>
+
+<div class="charts-grid">
+  <div class="chart-card col-12">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Department Benchmarking</div>
+        <div class="chart-subtitle">Turnover, tenure, salary, and attrition cost side-by-side</div>
+      </div>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="data-table" id="deptTable">
+        <thead>
+          <tr>
+            <th>Department</th>
+            <th>Headcount</th>
+            <th>Leavers</th>
+            <th>Turnover %</th>
+            <th>Avg Tenure</th>
+            <th>Avg Salary</th>
+            <th>vs Industry 15%</th>
+          </tr>
+        </thead>
+        <tbody id="deptTableBody">
+          <tr><td colspan="7"><div class="skeleton" style="height:32px"></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const BLUE = '#1C4E9D', BLUE_L = '#4BA3E0', RED = '#E63946', AMBER = '#F59E0B', GREEN = '#87CF2E';
+let charts = {};
+function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+
+async function loadKPIs() {
+  const dept  = document.getElementById('deptFilter').value;
+  const month = document.getElementById('monthFilter').value;
+  const res = await fetch(`/api/kpis?dept=${encodeURIComponent(dept)}&month=${encodeURIComponent(month)}`);
+  const d = await res.json();
+
+  const items = [
+    { label: 'Active Headcount', value: fmt(d.total_active), unit: '', card: '' },
+    { label: 'Engagement Score', value: fmt(d.avg_engagement, 1), unit: '/5',
+      card: d.avg_engagement < 3.5 ? 'warn' : 'good',
+      badge: d.avg_engagement >= 3.8 ? '▲ On Target' : '▼ Below Target',
+      badgeClass: d.avg_engagement >= 3.8 ? 'below' : 'above' },
+    { label: 'Training Compliance', value: fmt(d.training_compliance, 1), unit: '%',
+      card: d.training_compliance < 70 ? 'warn' : 'good',
+      badge: 'Certified employees', badgeClass: 'at' },
+    { label: 'First-Year Turnover', value: fmt(d.first_year_turnover_rate, 1), unit: '%',
+      card: d.first_year_turnover_rate > 25 ? 'danger' : 'warn',
+      badge: 'Industry: 18%',
+      badgeClass: d.first_year_turnover_rate > 18 ? 'above' : 'below' },
+  ];
+
+  document.getElementById('kpiGrid').innerHTML = items.map(k => `
+    <div class="kpi-card ${k.card}" onclick='openKpiModal(${JSON.stringify(k)})' title="Click for details">
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-value">${k.value}<span class="kpi-unit">${k.unit}</span></div>
+      ${k.badge ? `<div class="kpi-badge ${k.badgeClass}">${k.badge}</div>` : ''}
+      <span class="kpi-click-hint">↗ Details</span>
+    </div>
+  `).join('');
+}
+
+async function loadTrend() {
+  const dept = document.getElementById('deptFilter').value;
+  const res  = await fetch(`/api/monthly_trend?dept=${encodeURIComponent(dept)}`);
+  const rows = await res.json();
+
+  destroyChart('headcount');
+  charts.headcount = new Chart(document.getElementById('headcountChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: rows.map(r => r.Month),
+      datasets: [
+        { label: 'New Hires', data: rows.map(r => r.New_Hires),
+          backgroundColor: 'rgba(135,207,46,0.55)', borderRadius: 4 },
+        { label: 'Departures', data: rows.map(r => r.Departures),
+          backgroundColor: 'rgba(230,57,70,0.55)', borderRadius: 4 },
+        { label: 'Net Headcount (÷10)', data: rows.map(r => Math.round(r.Headcount / 10)),
+          type: 'line', borderColor: BLUE, borderWidth: 2.5, pointRadius: 3,
+          tension: 0.4, fill: false, yAxisID: 'y2' },
+      ],
+    },
+    options: {
+      responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        y:  { title: { display: true, text: 'Employees' } },
+        y2: { position: 'right', title: { display: true, text: 'Headcount ÷10' }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+
+  destroyChart('engagement');
+  charts.engagement = new Chart(document.getElementById('engagementChart').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: rows.map(r => r.Month),
+      datasets: [
+        { label: 'Engagement Score',
+          data: rows.map(r => Number(r.Engagement).toFixed(2)),
+          borderColor: BLUE, backgroundColor: 'rgba(28,78,157,0.07)',
+          fill: true, tension: 0.4, borderWidth: 2.5, pointRadius: 3 },
+        { label: 'Industry Target (3.8)', data: rows.map(() => 3.8),
+          borderColor: 'rgba(135,207,46,0.65)', borderDash: [5,4],
+          borderWidth: 1.5, pointRadius: 0 },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'bottom' } },
+      scales: { y: { min: 2.5, max: 5, ticks: { stepSize: 0.5 } } },
+    },
+  });
+
+  destroyChart('absOt');
+  charts.absOt = new Chart(document.getElementById('absOtChart').getContext('2d'), {
+    type: 'line',
+    data: {
+      labels: rows.map(r => r.Month),
+      datasets: [
+        { label: 'Absenteeism %',
+          data: rows.map(r => Number(r.Absenteeism).toFixed(2)),
+          borderColor: RED, backgroundColor: 'rgba(230,57,70,0.07)',
+          fill: true, tension: 0.4, borderWidth: 2, pointRadius: 3, yAxisID: 'y' },
+        { label: 'Absenteeism Target (3.5%)', data: rows.map(() => 3.5),
+          borderColor: 'rgba(230,57,70,0.4)', borderDash: [5,4],
+          borderWidth: 1.5, pointRadius: 0, yAxisID: 'y' },
+        { label: 'Overtime hrs',
+          data: rows.map(r => Number(r.Overtime).toFixed(1)),
+          borderColor: AMBER, tension: 0.4, borderWidth: 2, pointRadius: 3, yAxisID: 'y2' },
+        { label: 'OT Target (10 hrs)', data: rows.map(() => 10),
+          borderColor: 'rgba(245,158,11,0.45)', borderDash: [5,4],
+          borderWidth: 1.5, pointRadius: 0, yAxisID: 'y2' },
+      ],
+    },
+    options: {
+      responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        y:  { position: 'left',  title: { display: true, text: 'Absenteeism %' } },
+        y2: { position: 'right', title: { display: true, text: 'Overtime hrs' }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+}
+
+async function loadDeptTable() {
+  const res  = await fetch('/api/turnover_by_dept');
+  const rows = await res.json();
+
+  document.getElementById('deptTableBody').innerHTML = rows.map(r => {
+    const diff = (r.Turnover_Pct - 15).toFixed(1);
+    const flag = diff > 0
+      ? `<span style="color:var(--red);font-weight:700">▲ +${diff}%</span>`
+      : `<span style="color:#4C8B0A;font-weight:700">▼ ${diff}%</span>`;
+    return `<tr>
+      <td><strong style="color:var(--text-head)">${r.Department}</strong></td>
+      <td>${fmt(r.Headcount)}</td>
+      <td>${fmt(r.Leavers)}</td>
+      <td><span class="${r.Turnover_Pct > 25 ? 'risk-badge High' : r.Turnover_Pct > 18 ? 'risk-badge Medium' : 'risk-badge Low'}">${r.Turnover_Pct}%</span></td>
+      <td>${r.Avg_Tenure} yrs</td>
+      <td>$${fmt(r.Avg_Salary)}</td>
+      <td>${flag}</td>
+    </tr>`;
+  }).join('');
+}
+
+async function refresh() {
+  await Promise.all([loadKPIs(), loadTrend(), loadDeptTable()]);
+}
+
+document.getElementById('deptFilter').addEventListener('change', refresh);
+document.getElementById('monthFilter').addEventListener('change', () => loadKPIs());
+refresh();
+</script>
+{% endblock %}

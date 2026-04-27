@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{% block title %}RwandAir — HR Intelligence{% endblock %}</title>
+
+  <!-- Favicon: RwandAir icon colours -->
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='img/RwandAir Logo Icon.svg') }}" />
+
+  <!-- Lato from Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link href="https://fonts.googleapis.com/css2?family=Lato:wght@300;400;700;900&display=swap" rel="stylesheet" />
+
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}" />
+  {% block head %}{% endblock %}
+</head>
+<body>
+
+<!-- ── Sidebar ───────────────────────────────────── -->
+<nav class="sidebar" id="sidebar">
+  <div class="sidebar-brand">
+    <div class="brand-icon">
+      <img src="{{ url_for('static', filename='img/RwandAir Logo Icon.svg') }}"
+           alt="RwandAir" width="40" height="40" />
+    </div>
+    <div>
+      <div class="brand-name">RwandAir</div>
+      <div class="brand-sub">HR Intelligence</div>
+    </div>
+  </div>
+
+  <div class="nav-section-label">Overview</div>
+  <a href="/" class="nav-item {% if request.path == '/' %}active{% endif %}">
+    <span class="nav-icon">◈</span> Executive Summary
+  </a>
+  <a href="/workforce" class="nav-item {% if request.path == '/workforce' %}active{% endif %}">
+    <span class="nav-icon">◉</span> Workforce Analytics
+  </a>
+
+  <div class="nav-section-label">Insights</div>
+  <a href="/risk" class="nav-item {% if request.path == '/risk' %}active{% endif %}">
+    <span class="nav-icon">⬡</span> Flight Risk Radar
+  </a>
+  <a href="/recruitment" class="nav-item {% if request.path == '/recruitment' %}active{% endif %}">
+    <span class="nav-icon">◫</span> Recruitment Pipeline
+  </a>
+
+  <div class="sidebar-footer">
+    <div class="footer-label">Data as of</div>
+    <div class="footer-date">Apr 2026</div>
+  </div>
+</nav>
+
+<!-- ── Topbar ─────────────────────────────────────── -->
+<header class="topbar">
+  <button class="menu-toggle" onclick="toggleSidebar()" aria-label="Toggle menu">
+    <span></span><span></span><span></span>
+  </button>
+  <div class="topbar-title">{% block page_title %}Dashboard{% endblock %}</div>
+  <div class="topbar-right">
+    <span class="status-pill">● Live</span>
+  </div>
+</header>
+
+<!-- ── Main ──────────────────────────────────────── -->
+<main class="main-content">
+  {% block content %}{% endblock %}
+</main>
+
+<!-- ── Sidebar overlay (mobile) ──────────────────── -->
+<div class="sidebar-overlay" id="sidebarOverlay" onclick="toggleSidebar()"></div>
+
+<!-- ── Modal scaffold ───────────────────────────── -->
+<div class="modal-overlay" id="globalModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+  <div class="modal-panel" id="modalPanel">
+    <div class="modal-header">
+      <div>
+        <div class="modal-title" id="modalTitle">Detail</div>
+        <div class="modal-subtitle" id="modalSubtitle"></div>
+      </div>
+      <button class="modal-close" onclick="closeModal()" aria-label="Close">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+    <div class="modal-footer" id="modalFooter">
+      <button class="btn btn-ghost" onclick="closeModal()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script src="{{ url_for('static', filename='js/main.js') }}"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

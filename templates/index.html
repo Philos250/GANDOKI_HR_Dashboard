@@ -1,0 +1,311 @@
+{% extends "base.html" %}
+{% block title %}Executive Summary — RwandAir HR{% endblock %}
+{% block page_title %}Executive Summary{% endblock %}
+
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="section-heading">Workforce At A Glance</div>
+<p class="section-sub">Real-time HR intelligence for RwandAir leadership</p>
+
+<!-- Filters -->
+<div class="filter-bar">
+  <span class="filter-label">Filter by</span>
+  <select id="deptFilter">
+    <option value="All">All Departments</option>
+    {% for d in departments %}<option value="{{ d }}">{{ d }}</option>{% endfor %}
+  </select>
+  <select id="monthFilter">
+    <option value="All">All Months</option>
+    {% for m in months %}<option value="{{ m }}">{{ m }}</option>{% endfor %}
+  </select>
+</div>
+
+<!-- KPI Cards -->
+<div class="kpi-grid" id="kpiGrid">
+  {% for _ in range(8) %}
+  <div class="kpi-card"><div class="skeleton" style="height:80px"></div></div>
+  {% endfor %}
+</div>
+
+<!-- Charts Row 1 -->
+<div class="charts-grid">
+  <div class="chart-card col-8">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Monthly Turnover Rate</div>
+        <div class="chart-subtitle">Actual vs Industry Benchmark (15%)</div>
+      </div>
+      <span class="chart-badge">12-month trend</span>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="trendChart" height="85"></canvas></div>
+  </div>
+
+  <div class="chart-card col-4">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Turnover by Department</div>
+        <div class="chart-subtitle">Departure rate %</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="deptChart" height="160"></canvas></div>
+  </div>
+</div>
+
+<!-- Charts Row 2 -->
+<div class="charts-grid">
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Exit Reasons</div>
+        <div class="chart-subtitle">Top reasons employees leave</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="exitChart" height="170"></canvas></div>
+  </div>
+
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Tenure of Leavers</div>
+        <div class="chart-subtitle">Distribution by years served</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="tenureChart" height="170"></canvas></div>
+  </div>
+</div>
+
+<!-- Cost of turnover -->
+<div class="charts-grid">
+  <div class="chart-card col-12">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Estimated Annual Cost of Turnover by Department</div>
+        <div class="chart-subtitle">Based on 1.5× average salary replacement multiplier</div>
+      </div>
+      <div id="totalCostBadge" class="chart-badge">Loading…</div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="costChart" height="60"></canvas></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* Brand palette */
+const BLUE  = '#1C4E9D', BLUE_L = '#4BA3E0', BLUE_M = '#2A63C0';
+const RED   = '#E63946', AMBER  = '#F59E0B', GREEN  = '#87CF2E';
+const COLS  = [BLUE, BLUE_L, '#6BB8E8', AMBER, '#FBBF24', RED, GREEN, '#A3E635'];
+
+let charts = {};
+function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+
+/* ── KPI Cards ────────────────────────────────── */
+async function loadKPIs() {
+  const dept  = document.getElementById('deptFilter').value;
+  const month = document.getElementById('monthFilter').value;
+  const res   = await fetch(`/api/kpis?dept=${encodeURIComponent(dept)}&month=${encodeURIComponent(month)}`);
+  const d = await res.json();
+
+  const kpis = [
+    { label: 'Total Active Employees', value: fmt(d.total_active), unit: '', card: 'good',
+      badge: '', badgeClass: 'at' },
+    { label: 'Overall Turnover Rate', value: fmt(d.turnover_rate, 1), unit: '%',
+      card: d.turnover_rate > 20 ? 'danger' : d.turnover_rate > 15 ? 'warn' : '',
+      badge: `vs ${d.industry_turnover}% industry avg`,
+      badgeClass: d.turnover_rate > d.industry_turnover ? 'above' : 'below' },
+    { label: 'Total Departures', value: fmt(d.total_leavers), unit: ' emp',
+      card: d.total_leavers > 200 ? 'danger' : 'warn',
+      badge: 'Last 12 months', badgeClass: 'warn' },
+    { label: 'Avg Time to Fill', value: fmt(d.avg_ttf), unit: ' days',
+      card: d.avg_ttf > 42 ? 'danger' : '',
+      badge: `Target: ${d.industry_ttf} days`,
+      badgeClass: d.avg_ttf > d.industry_ttf ? 'above' : 'below' },
+    { label: 'Engagement Score', value: fmt(d.avg_engagement, 1), unit: '/5',
+      card: d.avg_engagement < 3.5 ? 'warn' : '',
+      badge: `Industry: ${d.industry_engagement}`,
+      badgeClass: d.avg_engagement >= d.industry_engagement ? 'below' : 'above' },
+    { label: 'Training Compliance', value: fmt(d.training_compliance, 1), unit: '%',
+      card: d.training_compliance < 70 ? 'warn' : 'good',
+      badge: d.training_compliance >= 80 ? 'On Target' : 'Below Target',
+      badgeClass: d.training_compliance >= 80 ? 'below' : 'above' },
+    { label: 'High-Risk Employees', value: fmt(d.high_risk_employees), unit: '',
+      card: d.high_risk_employees > 50 ? 'danger' : 'warn',
+      badge: 'Flight risk score ≥ 60', badgeClass: 'above' },
+    { label: 'First-Year Turnover', value: fmt(d.first_year_turnover_rate, 1), unit: '%',
+      card: d.first_year_turnover_rate > 25 ? 'danger' : 'warn',
+      badge: 'Industry avg: 18%',
+      badgeClass: d.first_year_turnover_rate > 18 ? 'above' : 'below' },
+  ];
+
+  document.getElementById('kpiGrid').innerHTML = kpis.map(k => `
+    <div class="kpi-card ${k.card}" onclick='openKpiModal(${JSON.stringify(k)})' title="Click for details">
+      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-value">${k.value}<span class="kpi-unit">${k.unit}</span></div>
+      ${k.badge ? `<div class="kpi-badge ${k.badgeClass}">${k.badge}</div>` : ''}
+      <span class="kpi-click-hint">↗ Details</span>
+    </div>
+  `).join('');
+}
+
+/* ── Trend Chart ──────────────────────────────── */
+async function loadTrend() {
+  const dept = document.getElementById('deptFilter').value;
+  const res  = await fetch(`/api/monthly_trend?dept=${encodeURIComponent(dept)}`);
+  const rows = await res.json();
+
+  destroyChart('trend');
+  charts.trend = new Chart(document.getElementById('trendChart').getContext('2d'), {
+    data: {
+      labels: rows.map(r => r.Month),
+      datasets: [
+        { type: 'line', label: 'Turnover Rate %',
+          data: rows.map(r => r.Turnover_Rate),
+          borderColor: BLUE, backgroundColor: 'rgba(28,78,157,0.06)',
+          borderWidth: 2.5, pointRadius: 3, fill: true, tension: 0.4, yAxisID: 'y' },
+        { type: 'bar', label: 'New Hires',
+          data: rows.map(r => r.New_Hires),
+          backgroundColor: 'rgba(135,207,46,0.4)', borderRadius: 4, yAxisID: 'y2' },
+        { type: 'bar', label: 'Departures',
+          data: rows.map(r => r.Departures),
+          backgroundColor: 'rgba(230,57,70,0.4)', borderRadius: 4, yAxisID: 'y2' },
+        { type: 'line', label: 'Industry Benchmark',
+          data: rows.map(() => 15),
+          borderColor: 'rgba(245,158,11,0.7)', borderWidth: 1.5,
+          borderDash: [6, 4], pointRadius: 0, yAxisID: 'y' },
+      ],
+    },
+    options: {
+      responsive: true,
+      interaction: { mode: 'index', intersect: false },
+      plugins: { legend: { position: 'bottom' } },
+      scales: {
+        y:  { position: 'left',  title: { display: true, text: 'Turnover %' } },
+        y2: { position: 'right', title: { display: true, text: 'Headcount' }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+}
+
+/* ── Dept Bar Chart ───────────────────────────── */
+async function loadDeptChart() {
+  const res  = await fetch('/api/turnover_by_dept');
+  const rows = await res.json();
+
+  destroyChart('dept');
+  charts.dept = new Chart(document.getElementById('deptChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: rows.map(r => r.Department.replace(' & ', ' &\n')),
+      datasets: [{
+        label: 'Turnover %',
+        data: rows.map(r => r.Turnover_Pct),
+        backgroundColor: rows.map(r =>
+          r.Turnover_Pct > 25 ? 'rgba(230,57,70,0.75)' :
+          r.Turnover_Pct > 18 ? 'rgba(245,158,11,0.75)' : 'rgba(28,78,157,0.7)'
+        ),
+        borderRadius: 5,
+      }],
+    },
+    options: {
+      indexAxis: 'y',
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { beginAtZero: true, max: 40, ticks: { callback: v => v + '%' } },
+        y: { ticks: { font: { size: 11 } } },
+      },
+    },
+  });
+}
+
+/* ── Exit Reasons ─────────────────────────────── */
+async function loadExitReasons() {
+  const res  = await fetch('/api/exit_reasons');
+  const rows = await res.json();
+
+  destroyChart('exit');
+  charts.exit = new Chart(document.getElementById('exitChart').getContext('2d'), {
+    type: 'doughnut',
+    data: {
+      labels: rows.map(r => r.Reason),
+      datasets: [{ data: rows.map(r => r.Count), backgroundColor: COLS, borderWidth: 2,
+                   borderColor: '#fff', hoverOffset: 6 }],
+    },
+    options: {
+      responsive: true,
+      plugins: {
+        legend: { position: 'bottom', labels: { font: { size: 11 }, padding: 10 } },
+        tooltip: { callbacks: { label: ctx => ` ${ctx.label}: ${ctx.parsed} (${rows[ctx.dataIndex].Pct}%)` } },
+      },
+    },
+  });
+}
+
+/* ── Tenure Distribution ──────────────────────── */
+async function loadTenure() {
+  const res  = await fetch('/api/tenure_dist');
+  const rows = await res.json();
+
+  destroyChart('tenure');
+  charts.tenure = new Chart(document.getElementById('tenureChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: rows.map(r => r.Band),
+      datasets: [{
+        label: 'Leavers',
+        data: rows.map(r => r.Count),
+        backgroundColor: [RED,'rgba(230,57,70,0.55)',AMBER,'rgba(245,158,11,0.55)',BLUE,'rgba(28,78,157,0.55)'],
+        borderRadius: 5,
+      }],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: { y: { beginAtZero: true } },
+    },
+  });
+}
+
+/* ── Cost of Turnover ─────────────────────────── */
+async function loadCost() {
+  const res = await fetch('/api/cost_of_turnover');
+  const d   = await res.json();
+
+  document.getElementById('totalCostBadge').textContent = `Total: ${fmtUSD(d.total_cost)}`;
+
+  destroyChart('cost');
+  charts.cost = new Chart(document.getElementById('costChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: d.by_dept.map(r => r.Department),
+      datasets: [{
+        label: 'Replacement Cost (USD)',
+        data: d.by_dept.map(r => r.Replacement_Cost),
+        backgroundColor: 'rgba(28,78,157,0.65)',
+        hoverBackgroundColor: 'rgba(28,78,157,0.85)',
+        borderRadius: 5,
+      }],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: {
+        x: { ticks: { font: { size: 11 } } },
+        y: { ticks: { callback: v => fmtUSD(v) } },
+      },
+    },
+  });
+}
+
+async function refreshAll() {
+  await Promise.all([loadKPIs(), loadTrend(), loadDeptChart(), loadExitReasons(), loadTenure(), loadCost()]);
+}
+
+document.getElementById('deptFilter').addEventListener('change', refreshAll);
+document.getElementById('monthFilter').addEventListener('change', refreshAll);
+refreshAll();
+</script>
+{% endblock %}

@@ -1,0 +1,233 @@
+{% extends "base.html" %}
+{% block title %}Recruitment Pipeline — RwandAir HR{% endblock %}
+{% block page_title %}Recruitment Pipeline{% endblock %}
+
+{% block head %}
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+{% endblock %}
+
+{% block content %}
+<div class="section-heading">Recruitment Pipeline</div>
+<p class="section-sub">Open requisitions, time-to-fill analysis, and applicant-to-hire conversion funnel</p>
+
+<div class="kpi-grid" id="recKpis">
+  {% for _ in range(5) %}
+  <div class="kpi-card"><div class="skeleton" style="height:80px"></div></div>
+  {% endfor %}
+</div>
+
+<div class="charts-grid">
+  <div class="chart-card col-4">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Recruitment Funnel</div>
+        <div class="chart-subtitle">Applicants → Hires conversion</div>
+      </div>
+    </div>
+    <div id="funnelPanel" style="padding-top:8px"></div>
+  </div>
+
+  <div class="chart-card col-8">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Avg Time-to-Fill by Department</div>
+        <div class="chart-subtitle">Closed requisitions — industry benchmark: 42 days</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="ttfChart" height="140"></canvas></div>
+  </div>
+</div>
+
+<div class="charts-grid">
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Open vs Closed Requisitions</div>
+        <div class="chart-subtitle">By department</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="reqStatusChart" height="160"></canvas></div>
+  </div>
+
+  <div class="chart-card col-6">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Applicant → Hire Conversion Rate</div>
+        <div class="chart-subtitle">By department (%)</div>
+      </div>
+    </div>
+    <div class="chart-canvas-wrap"><canvas id="conversionChart" height="160"></canvas></div>
+  </div>
+</div>
+
+<!-- Aged open reqs — rows are clickable -->
+<div class="charts-grid">
+  <div class="chart-card col-12">
+    <div class="chart-header">
+      <div>
+        <div class="chart-title">Aged Open Requisitions (&gt;60 days)</div>
+        <div class="chart-subtitle">Click a row to view detail — roles taking significantly longer than the industry average</div>
+      </div>
+      <span id="agedBadge" class="chart-badge" style="background:rgba(230,57,70,0.08);color:var(--red);border-color:rgba(230,57,70,0.25)">Loading…</span>
+    </div>
+    <div style="overflow-x:auto">
+      <table class="data-table">
+        <thead>
+          <tr><th>Req ID</th><th>Department</th><th>Job Title</th><th>Date Opened</th><th>Days Open</th><th>Applicants</th><th>Status</th></tr>
+        </thead>
+        <tbody id="agedTable">
+          <tr><td colspan="7"><div class="skeleton" style="height:32px"></div></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const BLUE = '#1C4E9D', BLUE_L = '#4BA3E0', RED = '#E63946', AMBER = '#F59E0B', GREEN = '#87CF2E';
+let charts = {};
+function destroyChart(id) { if (charts[id]) { charts[id].destroy(); delete charts[id]; } }
+
+async function loadRecruitment() {
+  const res = await fetch('/api/recruitment');
+  const d   = await res.json();
+  const f   = d.funnel;
+
+  document.getElementById('recKpis').innerHTML = `
+    <div class="kpi-card">
+      <div class="kpi-label">Total Requisitions</div>
+      <div class="kpi-value">${fmt(f.total_requisitions)}</div>
+    </div>
+    <div class="kpi-card warn">
+      <div class="kpi-label">Open Requisitions</div>
+      <div class="kpi-value">${fmt(f.open)}</div>
+      <div class="kpi-badge warn">Active roles unfilled</div>
+    </div>
+    <div class="kpi-card good">
+      <div class="kpi-label">Closed Requisitions</div>
+      <div class="kpi-value">${fmt(f.closed)}</div>
+    </div>
+    <div class="kpi-card ${f.avg_ttf_closed > 42 ? 'danger' : ''}">
+      <div class="kpi-label">Avg Time to Fill</div>
+      <div class="kpi-value">${fmt(f.avg_ttf_closed)}<span class="kpi-unit"> days</span></div>
+      <div class="kpi-badge ${f.avg_ttf_closed > 42 ? 'above' : 'below'}">Target: 42 days</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Conversion Rate</div>
+      <div class="kpi-value">${fmt(f.overall_conversion, 1)}<span class="kpi-unit">%</span></div>
+      <div class="kpi-badge at">Applicants → Hires</div>
+    </div>
+  `;
+
+  const funnelItems = [
+    { icon: '📋', label: 'Requisitions',    val: f.total_requisitions, bg: 'rgba(28,78,157,0.1)' },
+    { icon: '👥', label: 'Total Applicants', val: f.total_applicants,  bg: 'rgba(75,163,224,0.1)' },
+    { icon: '✅', label: 'Total Hires',      val: f.total_hires,       bg: 'rgba(135,207,46,0.1)' },
+    { icon: '⚠️', label: 'Aged Open (>60d)',val: f.aged_open_count,   bg: 'rgba(230,57,70,0.08)' },
+  ];
+  document.getElementById('funnelPanel').innerHTML = funnelItems.map(item => `
+    <div class="funnel-item">
+      <div class="funnel-icon" style="background:${item.bg}">${item.icon}</div>
+      <div>
+        <div class="funnel-label">${item.label}</div>
+        <div class="funnel-val">${fmt(item.val)}</div>
+      </div>
+    </div>
+  `).join('');
+
+  const byDept = d.by_dept;
+  const depts  = [...new Set(byDept.map(r => r.Department))];
+
+  const getVal = (dep, status, field) => {
+    const row = byDept.find(r => r.Department === dep && r.Status === status);
+    return row ? Math.round(row[field]) : 0;
+  };
+
+  destroyChart('reqStatus');
+  charts.reqStatus = new Chart(document.getElementById('reqStatusChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: depts,
+      datasets: [
+        { label: 'Open',   data: depts.map(dep => getVal(dep, 'Open',   'Count')),
+          backgroundColor: 'rgba(230,57,70,0.6)',  borderRadius: 4 },
+        { label: 'Closed', data: depts.map(dep => getVal(dep, 'Closed', 'Count')),
+          backgroundColor: 'rgba(135,207,46,0.65)', borderRadius: 4 },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'bottom' } },
+      scales: { x: { ticks: { font: { size: 11 } } } },
+    },
+  });
+
+  const closedByDept = byDept.filter(r => r.Status === 'Closed');
+  destroyChart('ttf');
+  charts.ttf = new Chart(document.getElementById('ttfChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: closedByDept.map(r => r.Department),
+      datasets: [
+        { label: 'Avg Days to Fill',
+          data: closedByDept.map(r => Math.round(r.Avg_Days_Open)),
+          backgroundColor: closedByDept.map(r =>
+            r.Avg_Days_Open > 42 ? 'rgba(230,57,70,0.7)' : 'rgba(28,78,157,0.65)'
+          ),
+          borderRadius: 5 },
+        { type: 'line', label: 'Industry Benchmark (42 days)',
+          data: closedByDept.map(() => 42),
+          borderColor: 'rgba(245,158,11,0.8)', borderDash: [6,4],
+          borderWidth: 2, pointRadius: 0 },
+      ],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { position: 'bottom' } },
+      scales: { y: { title: { display: true, text: 'Days' } } },
+    },
+  });
+
+  const convData = depts.map(dep => {
+    const app   = (getVal(dep, 'Open', 'Avg_Applicants') + getVal(dep, 'Closed', 'Avg_Applicants')) / 2 || 1;
+    const hires = (getVal(dep, 'Open', 'Avg_Hires')      + getVal(dep, 'Closed', 'Avg_Hires'))      / 2;
+    return Math.round(hires / app * 100 * 10) / 10;
+  });
+
+  destroyChart('conversion');
+  charts.conversion = new Chart(document.getElementById('conversionChart').getContext('2d'), {
+    type: 'bar',
+    data: {
+      labels: depts,
+      datasets: [{ label: 'Conversion %', data: convData,
+        backgroundColor: 'rgba(28,78,157,0.65)', hoverBackgroundColor: 'rgba(28,78,157,0.85)',
+        borderRadius: 5 }],
+    },
+    options: {
+      responsive: true,
+      plugins: { legend: { display: false } },
+      scales: { y: { ticks: { callback: v => v + '%' } } },
+    },
+  });
+
+  const aged = d.open_reqs.filter(r => r.Aging_Flag === 'Aged');
+  document.getElementById('agedBadge').textContent = `${aged.length} aged roles`;
+  document.getElementById('agedTable').innerHTML = aged.length > 0
+    ? aged.map(r => `
+      <tr class="clickable-row" onclick='openReqModal(${JSON.stringify(r)})' title="View requisition detail">
+        <td style="color:var(--text-muted);font-weight:700">${r.Requisition_ID}</td>
+        <td>${r.Department}</td>
+        <td><strong style="color:var(--text-head)">${r.Job_Title}</strong></td>
+        <td>${r.Date_Opened ? r.Date_Opened.split('T')[0] : '—'}</td>
+        <td><strong style="color:var(--red)">${r.Days_Open} days</strong></td>
+        <td>${r.Applicants}</td>
+        <td><span class="risk-badge High">Aged</span></td>
+      </tr>`).join('')
+    : '<tr><td colspan="7" style="text-align:center;color:var(--text-muted);padding:24px">No aged requisitions — great!</td></tr>';
+}
+
+loadRecruitment();
+</script>
+{% endblock %}
